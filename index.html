@@ -1,0 +1,266 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARB TV Scoreboard</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#07111f;color:white;font-family:Arial,sans-serif}
+#app{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.panel{width:min(600px,100%);background:#102039;border:1px solid #168cff;border-radius:16px;padding:22px}
+h1{text-align:center;color:#39aaff}
+label{display:block;margin-top:13px;color:#b9d7f5;font-size:13px}
+input{width:100%;padding:12px;border-radius:8px;border:1px solid #35618b;background:#07111f;color:white;margin-top:5px}
+button{border:0;border-radius:8px;padding:12px 16px;background:#087cff;color:white;font-weight:bold;cursor:pointer;margin:4px}
+button.gray{background:#30445e}
+button.red{background:#a52c42}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1}
+.scoreboard{width:min(1100px,100%);display:flex;align-items:stretch;justify-content:center;filter:drop-shadow(0 5px 15px #0008)}
+.team{background:linear-gradient(140deg,#172b45,#07111f);border:2px solid #168cff;display:flex;align-items:center;justify-content:center;gap:12px;padding:14px;flex:1;min-width:0}
+.team:first-child{border-radius:12px 0 0 12px}
+.team:last-child{border-radius:0 12px 12px 0;border-color:#aab5c2}
+.teamName{font-size:clamp(13px,2.3vw,26px);font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crest{width:48px;height:48px;flex-shrink:0;border-radius:10px;background:#087cff;display:grid;place-items:center;font-size:23px;font-weight:bold}
+.team:last-child .crest{background:#657487}
+.score{background:#dce6f0;color:#07111f;display:grid;place-items:center;min-width:75px;padding:10px;font-size:clamp(35px,5vw,62px);font-weight:1000}
+.middle{background:#06101e;border:2px solid #168cff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;min-width:125px}
+.brand{font-size:15px;font-weight:1000;letter-spacing:2px}
+.clock{font-size:clamp(22px,3vw,34px);font-weight:900;color:#54c5ff;font-variant-numeric:tabular-nums}
+.period{font-size:11px;color:#c5d8eb;font-weight:bold}
+#status{font-size:13px;color:#83caff;margin-top:12px;overflow-wrap:anywhere}
+.linkbox{background:#07111f;border:1px solid #315579;padding:12px;border-radius:8px;overflow-wrap:anywhere;font-size:13px}
+body.scoreMode{background:transparent}
+body.scoreMode #app{min-height:100vh;padding:12px;align-items:flex-start}
+body.scoreMode .scoreboard{width:100%}
+body.scoreMode .team{padding:9px}
+body.scoreMode .crest{width:38px;height:38px}
+body.scoreMode .score{min-width:55px}
+@media(max-width:600px){
+ .team{padding:7px;gap:5px}
+ .crest{width:28px;height:28px;font-size:15px}
+ .score{min-width:40px;padding:5px}
+ .middle{min-width:75px;padding:5px}
+ .brand{font-size:10px}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+const app=document.getElementById("app");
+const params=new URLSearchParams(location.search);
+const mode=params.get("view")||"painel";
+
+let state={
+ a:"TIME AZUL",b:"TIME CINZA",
+ ga:0,gb:0,seconds:0,period:"1º TEMPO",running:false
+};
+
+let peer=null,connection=null,timer=null;
+
+function clock(){
+ return String(Math.floor(state.seconds/60)).padStart(2,"0")+":"+
+ String(state.seconds%60).padStart(2,"0");
+}
+
+function broadcast(){
+ if(connection&&connection.open){
+  connection.send(state);
+ }
+}
+
+function update(){
+ document.getElementById("nameA").value=state.a;
+ document.getElementById("nameB").value=state.b;
+ document.getElementById("period").value=state.period;
+ document.getElementById("scoreA").textContent=state.ga;
+ document.getElementById("scoreB").textContent=state.gb;
+ document.getElementById("clock").textContent=clock();
+}
+
+function createPanel(){
+ app.innerHTML=`
+ <div class="panel">
+ <h1>👑 ARB TV</h1>
+ <h2>PAINEL DE CONTROLE</h2>
+
+ <label>Nome do time esquerdo</label>
+ <input id="nameA" value="TIME AZUL">
+
+ <label>Nome do time direito</label>
+ <input id="nameB" value="TIME CINZA">
+
+ <label>Período</label>
+ <input id="period" value="1º TEMPO">
+
+ <h2>PLACAR</h2>
+ <div class="row">
+ <button onclick="changeGoal('ga',1)">+ Gol esquerdo</button>
+ <button onclick="changeGoal('gb',1)">+ Gol direito</button>
+ </div>
+ <div class="row">
+ <button class="gray" onclick="changeGoal('ga',-1)">- Gol esquerdo</button>
+ <button class="gray" onclick="changeGoal('gb',-1)">- Gol direito</button>
+ </div>
+
+ <h2>CRONÔMETRO</h2>
+ <div class="row">
+ <button onclick="startTimer()">▶ Iniciar</button>
+ <button class="gray" onclick="pauseTimer()">Ⅱ Pausar</button>
+ <button class="gray" onclick="resetTimer()">↺ Zerar</button>
+ </div>
+
+ <button class="red" onclick="resetMatch()">ZERAR PARTIDA</button>
+
+ <h2>LINK DA TRANSMISSÃO</h2>
+ <div class="linkbox" id="scoreLink">Gerando link...</div>
+ <button onclick="copyLink()">COPIAR LINK DO PLACAR</button>
+
+ <div id="status">Conectando...</div>
+ </div>`;
+
+ ["nameA","nameB","period"].forEach(id=>{
+  document.getElementById(id).addEventListener("input",()=>{
+   state.a=document.getElementById("nameA").value;
+   state.b=document.getElementById("nameB").value;
+   state.period=document.getElementById("period").value;
+   broadcast();
+  });
+ });
+
+ peer=new Peer();
+
+ peer.on("open",id=>{
+  const url=new URL(location.href);
+  url.searchParams.set("view","placar");
+  url.searchParams.set("host",id);
+  document.getElementById("scoreLink").textContent=url.href;
+  document.getElementById("status").textContent="Painel pronto! Link criado.";
+ });
+
+ peer.on("connection",conn=>{
+  if(connection&&connection.open)connection.close();
+  connection=conn;
+  connection.on("open",()=>{
+   connection.send(state);
+   document.getElementById("status").textContent="Placar conectado!";
+  });
+  connection.on("close",()=>{
+   document.getElementById("status").textContent="Placar desconectado.";
+  });
+ });
+
+ peer.on("error",err=>{
+  document.getElementById("status").textContent="Erro de conexão: "+err.type;
+ });
+}
+
+function changeGoal(key,n){
+ state[key]=Math.max(0,state[key]+n);
+ broadcast();
+}
+
+function startTimer(){
+ if(timer)return;
+ state.running=true;
+ timer=setInterval(()=>{
+  state.seconds++;
+  broadcast();
+ },1000);
+ broadcast();
+}
+
+function pauseTimer(){
+ clearInterval(timer);
+ timer=null;
+ state.running=false;
+ broadcast();
+}
+
+function resetTimer(){
+ pauseTimer();
+ state.seconds=0;
+ broadcast();
+}
+
+function resetMatch(){
+ pauseTimer();
+ state.ga=0;state.gb=0;state.seconds=0;
+ broadcast();
+}
+
+function copyLink(){
+ const link=document.getElementById("scoreLink").textContent;
+ navigator.clipboard.writeText(link);
+ document.getElementById("status").textContent="Link copiado!";
+}
+
+function createScoreboard(){
+ document.body.classList.add("scoreMode");
+ app.innerHTML=`
+ <div class="scoreboard">
+  <div class="team">
+   <div class="crest" id="crestA">A</div>
+   <div class="teamName" id="displayA">TIME AZUL</div>
+  </div>
+  <div class="score" id="scoreA">0</div>
+  <div class="middle">
+   <div class="brand">ARB TV</div>
+   <div class="clock" id="clock">00:00</div>
+   <div class="period" id="period">1º TEMPO</div>
+  </div>
+  <div class="score" id="scoreB">0</div>
+  <div class="team">
+   <div class="teamName" id="displayB">TIME CINZA</div>
+   <div class="crest" id="crestB">B</div>
+  </div>
+ </div>`;
+
+ const host=params.get("host");
+ if(!host){
+  document.getElementById("clock").textContent="SEM LINK";
+  return;
+ }
+
+ peer=new Peer();
+
+ peer.on("open",()=>{
+  connection=peer.connect(host);
+  connection.on("open",()=>{
+   document.getElementById("clock").textContent="00:00";
+  });
+  connection.on("data",data=>{
+   state=data;
+   renderScore();
+  });
+ });
+
+ peer.on("error",err=>{
+  document.getElementById("clock").textContent="OFFLINE";
+ });
+}
+
+function renderScore(){
+ document.getElementById("displayA").textContent=state.a||"TIME A";
+ document.getElementById("displayB").textContent=state.b||"TIME B";
+ document.getElementById("crestA").textContent=(state.a||"A")[0].toUpperCase();
+ document.getElementById("crestB").textContent=(state.b||"B")[0].toUpperCase();
+ document.getElementById("scoreA").textContent=state.ga;
+ document.getElementById("scoreB").textContent=state.gb;
+ document.getElementById("clock").textContent=clock();
+ document.getElementById("period").textContent=state.period;
+}
+
+if(mode==="placar"){
+ createScoreboard();
+}else{
+ createPanel();
+}
+</script>
+</body>
+</html>
